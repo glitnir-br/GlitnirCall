@@ -54,7 +54,6 @@ def admin_status(response, steam):
 class Timer:
     discord_id: int
     since: float
-    warned: bool = False
     handled: bool = False
 
 

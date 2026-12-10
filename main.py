@@ -7,7 +7,6 @@ from urllib.parse import urlsplit
 
 import aiohttp
 import discord
-from discord.ext import commands
 from dotenv import load_dotenv
 
 from core import InvalidData, Tolerances, admin_status, parse_players, parse_registry
@@ -63,8 +62,6 @@ class Config:
         self.interval = number('INTERVALO_SEGUNDOS', '30')
         self.timeout = number('TIMEOUT_SEGUNDOS', '10')
         self.grace = number('TEMPO_TOLERANCIA_SEGUNDOS', '300')
-        self.simulation = flag('SIMULACAO', 'true')
-        self.dm_continue = flag('CONTINUAR_SE_DM_FALHAR', 'true')
         self.mode = os.getenv('CALLS_MODO', 'qualquer').lower().strip()
         self.channels, self.categories = ids('CANAIS_PERMITIDOS_IDS'), ids('CATEGORIAS_PERMITIDAS_IDS')
         if self.mode not in ('qualquer', 'lista') or (self.mode == 'lista' and not (self.channels or self.categories)):
@@ -95,13 +92,13 @@ async def rcon(server, command, timeout):
         await client.close()
 
 
-class Monitor(commands.Bot):
+class Monitor(discord.Client):
     def __init__(self, cfg):
         intents = discord.Intents.none()
         intents.guilds = True
         intents.members = True
         intents.voice_states = True
-        super().__init__(command_prefix='!', intents=intents, chunk_guilds_at_startup=True)
+        super().__init__(intents=intents, chunk_guilds_at_startup=True)
         self.cfg = cfg
         self.timers = {s.name: Tolerances() for s in cfg.servers}
         self.tasks = []
@@ -177,6 +174,7 @@ class Monitor(commands.Bot):
 
     async def loop_server(self, server):
         state = self.timers[server.name]
+        await self.wait_until_ready()
         while True:
             try:
                 await self.cycle(server, state)
@@ -202,6 +200,7 @@ class Monitor(commands.Bot):
         if generation != self.generation:
             raise InvalidData('estado Discord mudou durante consulta')
         self.guild_ready()
+        log.info('%s: consulta concluída; %d jogador(es) online', server.name, len(online))
         state.retain(online)
         for steam in online:
             matches = registry.get(steam, set())
@@ -214,15 +213,6 @@ class Monitor(commands.Bot):
             entry = state.observe(steam, discord_id, in_call, time.monotonic())
             if not entry or entry.handled:
                 continue
-            if not entry.warned:
-                entry.warned = True
-                try:
-                    await member.send(f'Entre em uma call válida do Discord para continuar jogando em {server.name}. Tolerância: {self.cfg.grace} segundos.', allowed_mentions=discord.AllowedMentions.none())
-                except discord.HTTPException:
-                    log.warning('%s: não foi possível enviar DM para %s', server.name, discord_id)
-                    if not self.cfg.dm_continue:
-                        entry.handled = True
-                        continue
             if time.monotonic() - entry.since >= self.cfg.grace:
                 await self.enforce(server, state, steam, entry)
 
@@ -234,32 +224,17 @@ class Monitor(commands.Bot):
         in_call, member = self.voice(guild, entry.discord_id)
         if generation != self.generation or state.entries.get(steam) is not entry or steam not in online or registry.get(steam) != {entry.discord_id} or in_call or time.monotonic() - entry.since < self.cfg.grace:
             return
-        # Uma tentativa por período, inclusive em caso de timeout ou resultado desconhecido.
+        # Um aviso por período fora da call.
         entry.handled = True
-        if self.cfg.simulation:
-            log.warning('SIMULAÇÃO: %s seria desconectado de %s', steam, server.name)
-            return
-        try:
-            response = await rcon(server, f'kick {steam}', self.cfg.timeout)
-            after = parse_players(await rcon(server, 'players', self.cfg.timeout))
-        except Exception:
-            await self.report(('kick_unknown', server.name, steam), f'{server.name}: resultado do kick de {steam} desconhecido; não será repetido neste período.')
-            return
-        if steam in after:
-            await self.report(('kick_failed', server.name, steam), f'{server.name}: jogador {steam} continua online após kick; verificar RCON.')
-            return
-        # Ausência após uma resposta explícita de erro não prova que o kick teve efeito.
-        if response.strip() != f'Kicked {steam}':
-            await self.report(('kick_unknown', server.name, steam), f'{server.name}: resposta do kick de {steam} não confirmada.')
-            return
         channel = self.get_channel(self.cfg.notice)
         if channel and channel.guild.id == self.cfg.guild:
             try:
-                await channel.send(f'🔌 {member.mention} foi desconectado de {server.name} por permanecer fora de uma call válida por {self.cfg.grace} segundos.', allowed_mentions=discord.AllowedMentions(users=[member], roles=False, everyone=False))
+                await channel.send(f'⚠️ {member.mention} está jogando em {server.name} fora de uma call válida há pelo menos {self.cfg.grace} segundos.', allowed_mentions=discord.AllowedMentions(users=[member], roles=False, everyone=False))
+                log.info('%s: aviso de jogador fora da call enviado ao canal configurado', server.name)
                 return
             except discord.HTTPException:
                 pass
-        log.error('%s: kick confirmado, mas aviso não enviado', server.name)
+        log.error('%s: aviso de jogador fora da call não enviado', server.name)
 
 
 def main():
