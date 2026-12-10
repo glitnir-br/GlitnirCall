@@ -1,0 +1,278 @@
+import asyncio
+import logging
+import os
+import time
+from dataclasses import dataclass
+from urllib.parse import urlsplit
+
+import aiohttp
+import discord
+from discord.ext import commands
+from dotenv import load_dotenv
+
+from core import InvalidData, Tolerances, admin_status, parse_players, parse_registry
+
+log = logging.getLogger('glitnir_call')
+
+
+def flag(name, default):
+    value = os.getenv(name, default).strip().lower()
+    if value not in ('true', 'false'):
+        raise ValueError(f'{name} deve ser true ou false')
+    return value == 'true'
+
+
+def number(name, default=None, minimum=1):
+    value = int(os.getenv(name, default or '0'))
+    if value < minimum:
+        raise ValueError(f'{name} inválido')
+    return value
+
+
+def ids(name):
+    raw = os.getenv(name, '').strip()
+    result = set()
+    for item in filter(None, (x.strip() for x in raw.split(','))):
+        if not item.isascii() or not item.isdecimal() or int(item) <= 0:
+            raise ValueError(f'{name} inválido')
+        result.add(int(item))
+    return result
+
+
+@dataclass(frozen=True)
+class Server:
+    name: str
+    host: str
+    port: int
+    password: str
+
+
+class Config:
+    def __init__(self):
+        self.token = os.getenv('DISCORD_TOKEN', '').strip()
+        self.guild = number('GUILD_ID')
+        self.api = os.getenv('PLAYERS_API_URL', '').strip().rstrip('/')
+        parsed = urlsplit(self.api)
+        if parsed.scheme not in ('http', 'https') or not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment:
+            raise ValueError('PLAYERS_API_URL inválida')
+        self.api_token = os.getenv('PLAYERS_API_TOKEN', '')
+        if not self.token or len(self.api_token) < 32 or not self.api_token.isascii():
+            raise ValueError('configure DISCORD_TOKEN e PLAYERS_API_TOKEN ASCII de pelo menos 32 caracteres')
+        self.notice = number('CANAL_AVISOS_DESCONEXAO_ID')
+        self.admin = number('CANAL_ADMIN_ID')
+        self.interval = number('INTERVALO_SEGUNDOS', '30')
+        self.timeout = number('TIMEOUT_SEGUNDOS', '10')
+        self.grace = number('TEMPO_TOLERANCIA_SEGUNDOS', '300')
+        self.simulation = flag('SIMULACAO', 'true')
+        self.dm_continue = flag('CONTINUAR_SE_DM_FALHAR', 'true')
+        self.mode = os.getenv('CALLS_MODO', 'qualquer').lower().strip()
+        self.channels, self.categories = ids('CANAIS_PERMITIDOS_IDS'), ids('CATEGORIAS_PERMITIDAS_IDS')
+        if self.mode not in ('qualquer', 'lista') or (self.mode == 'lista' and not (self.channels or self.categories)):
+            raise ValueError('configure CALLS_MODO e a lista de canais ou categorias')
+        self.servers = []
+        for n in (1, 2):
+            prefix = f'SERVER_{n}_RCON_'
+            host, password = os.getenv(prefix + 'HOST', '').strip(), os.getenv(prefix + 'PASSWORD', '')
+            if host or password:
+                port = number(prefix + 'PORT', '2458')
+                if not host or not password or port > 65535:
+                    raise ValueError(f'RCON server_{n} incompleto')
+                self.servers.append(Server(f'server_{n}', host, port, password))
+        if not self.servers:
+            raise ValueError('configure ao menos um servidor RCON')
+
+
+async def rcon(server, command, timeout):
+    from aiomcrcon import Client
+    client = Client(server.host, server.port, server.password)
+    try:
+        await client.connect(timeout=timeout)
+        result, _ = await client.send_cmd(command, timeout=timeout)
+        if not isinstance(result, str):
+            raise InvalidData('resposta RCON inválida')
+        return result
+    finally:
+        await client.close()
+
+
+class Monitor(commands.Bot):
+    def __init__(self, cfg):
+        intents = discord.Intents.none()
+        intents.guilds = True
+        intents.members = True
+        intents.voice_states = True
+        super().__init__(command_prefix='!', intents=intents, chunk_guilds_at_startup=True)
+        self.cfg = cfg
+        self.timers = {s.name: Tolerances() for s in cfg.servers}
+        self.tasks = []
+        self.generation = 0
+        self.reports = {}
+        self.session = None
+
+    async def setup_hook(self):
+        self.session = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=self.cfg.timeout), headers={'Authorization': 'Bearer ' + self.cfg.api_token})
+        self.tasks = [asyncio.create_task(self.loop_server(s), name=s.name) for s in self.cfg.servers]
+
+    async def close(self):
+        for task in self.tasks:
+            task.cancel()
+        await asyncio.gather(*self.tasks, return_exceptions=True)
+        if self.session:
+            await self.session.close()
+        await super().close()
+
+    async def on_disconnect(self):
+        self.generation += 1
+        for state in self.timers.values():
+            state.reset()
+
+    async def on_voice_state_update(self, member, before, after):
+        if member.guild.id != self.cfg.guild:
+            return
+        self.generation += 1
+        # Entradas válidas cancelam imediatamente a tolerância, inclusive entre ciclos.
+        if self.valid_channel(after.channel):
+            for state in self.timers.values():
+                for steam, entry in list(state.entries.items()):
+                    if entry.discord_id == member.id:
+                        state.entries.pop(steam, None)
+
+    def valid_channel(self, channel):
+        return bool(channel and (self.cfg.mode == 'qualquer' or channel.id in self.cfg.channels or channel.category_id in self.cfg.categories))
+
+    def guild_ready(self):
+        guild = self.get_guild(self.cfg.guild)
+        if not self.is_ready() or self.is_closed() or not guild or guild.unavailable or not guild.chunked or not guild.me:
+            raise InvalidData('Discord ou cache de membros indisponível')
+        return guild
+
+    def voice(self, guild, discord_id):
+        member = guild.get_member(discord_id)
+        if member is None:
+            raise InvalidData('membro ausente do cache')
+        # A visão de voz exige acesso aos canais relevantes.
+        channels = [c for c in guild.channels if isinstance(c, (discord.VoiceChannel, discord.StageChannel)) and (self.cfg.mode == 'qualquer' or c.id in self.cfg.channels or c.category_id in self.cfg.categories)]
+        if not channels or any(not c.permissions_for(guild.me).view_channel for c in channels):
+            raise InvalidData('sem acesso aos canais de voz permitidos')
+        return self.valid_channel(member.voice.channel if member.voice else None), member
+
+    async def registry(self, server):
+        async with self.session.get(self.cfg.api + '/v1/players', params={'servidor': server.name}, allow_redirects=False) as response:
+            if response.status != 200:
+                raise InvalidData(f'API retornou HTTP {response.status}')
+            return parse_registry(await response.json(), self.cfg.guild, server.name)
+
+    async def report(self, key, message):
+        now = time.monotonic()
+        if now - self.reports.get(key, -1e9) < 300:
+            return
+        self.reports[key] = now
+        log.warning('%s', message)
+        channel = self.get_channel(self.cfg.admin)
+        if channel and channel.guild.id == self.cfg.guild:
+            try:
+                await channel.send(message, allowed_mentions=discord.AllowedMentions.none())
+            except (discord.HTTPException, discord.Forbidden):
+                log.warning('Não foi possível enviar aviso administrativo')
+
+    async def loop_server(self, server):
+        state = self.timers[server.name]
+        while True:
+            try:
+                await self.cycle(server, state)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                state.reset()
+                await self.report(('error', server.name, type(exc).__name__), f'{server.name}: consulta indisponível ou inválida ({type(exc).__name__}); tolerâncias reiniciadas.')
+            await asyncio.sleep(self.cfg.interval)
+
+    async def cycle(self, server, state):
+        generation = self.generation
+        guild = self.guild_ready()
+        online = parse_players(await rcon(server, 'players', self.cfg.timeout))
+        registry = await self.registry(server)
+        # A lista não possui contagem; não inferimos ausência a partir dela.
+        try:
+            admins = await rcon(server, 'adminlist', self.cfg.timeout)
+            for steam in online:
+                log.info('%s: %s administrador=%s', server.name, steam, admin_status(admins, steam))
+        except Exception:
+            log.warning('%s: não foi possível consultar administradores', server.name)
+        if generation != self.generation:
+            raise InvalidData('estado Discord mudou durante consulta')
+        self.guild_ready()
+        state.retain(online)
+        for steam in online:
+            matches = registry.get(steam, set())
+            if len(matches) != 1:
+                state.entries.pop(steam, None)
+                await self.report(('identity', server.name, steam), f'{server.name}: SteamID {steam} sem cadastro inequívoco; fiscalização suspensa para o jogador.')
+                continue
+            discord_id = next(iter(matches))
+            in_call, member = self.voice(guild, discord_id)
+            entry = state.observe(steam, discord_id, in_call, time.monotonic())
+            if not entry or entry.handled:
+                continue
+            if not entry.warned:
+                entry.warned = True
+                try:
+                    await member.send(f'Entre em uma call válida do Discord para continuar jogando em {server.name}. Tolerância: {self.cfg.grace} segundos.', allowed_mentions=discord.AllowedMentions.none())
+                except discord.HTTPException:
+                    log.warning('%s: não foi possível enviar DM para %s', server.name, discord_id)
+                    if not self.cfg.dm_continue:
+                        entry.handled = True
+                        continue
+            if time.monotonic() - entry.since >= self.cfg.grace:
+                await self.enforce(server, state, steam, entry)
+
+    async def enforce(self, server, state, steam, entry):
+        generation = self.generation
+        online = parse_players(await rcon(server, 'players', self.cfg.timeout))
+        registry = await self.registry(server)
+        guild = self.guild_ready()
+        in_call, member = self.voice(guild, entry.discord_id)
+        if generation != self.generation or state.entries.get(steam) is not entry or steam not in online or registry.get(steam) != {entry.discord_id} or in_call or time.monotonic() - entry.since < self.cfg.grace:
+            return
+        # Uma tentativa por período, inclusive em caso de timeout ou resultado desconhecido.
+        entry.handled = True
+        if self.cfg.simulation:
+            log.warning('SIMULAÇÃO: %s seria desconectado de %s', steam, server.name)
+            return
+        try:
+            response = await rcon(server, f'kick {steam}', self.cfg.timeout)
+            after = parse_players(await rcon(server, 'players', self.cfg.timeout))
+        except Exception:
+            await self.report(('kick_unknown', server.name, steam), f'{server.name}: resultado do kick de {steam} desconhecido; não será repetido neste período.')
+            return
+        if steam in after:
+            await self.report(('kick_failed', server.name, steam), f'{server.name}: jogador {steam} continua online após kick; verificar RCON.')
+            return
+        # Ausência após uma resposta explícita de erro não prova que o kick teve efeito.
+        if response.strip() != f'Kicked {steam}':
+            await self.report(('kick_unknown', server.name, steam), f'{server.name}: resposta do kick de {steam} não confirmada.')
+            return
+        channel = self.get_channel(self.cfg.notice)
+        if channel and channel.guild.id == self.cfg.guild:
+            try:
+                await channel.send(f'🔌 {member.mention} foi desconectado de {server.name} por permanecer fora de uma call válida por {self.cfg.grace} segundos.', allowed_mentions=discord.AllowedMentions(users=[member], roles=False, everyone=False))
+                return
+            except discord.HTTPException:
+                pass
+        log.error('%s: kick confirmado, mas aviso não enviado', server.name)
+
+
+def main():
+    load_dotenv()
+    logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(message)s')
+    try:
+        cfg = Config()
+    except (ValueError, TypeError):
+        log.error('Configuração inválida. Confira as variáveis do .env.example.')
+        return 1
+    Monitor(cfg).run(cfg.token, log_handler=None)
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
