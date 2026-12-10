@@ -13,6 +13,10 @@ class ParsersTest(unittest.TestCase):
             self.assertEqual(parse_players(sep.join(['Online 2', LINE.format(S1), LINE.format(S2)])), {S1, S2})
         self.assertEqual(parse_players('Online 0\n'), set())
 
+    def test_negative_player_id(self):
+        negative = LINE.format(S1).replace('Player ID:3184018082', 'Player ID:-905150814')
+        self.assertEqual(parse_players('Online 2\n' + negative + '\n' + LINE.format(S2)), {S1, S2})
+
     def test_invalid_and_truncated(self):
         for text in ('', 'garbage', 'Online 2\n' + LINE.format(S1), 'Online 1\n' + LINE.format(S1)[:-15], 'Online 2\n' + LINE.format(S1) + '\n' + LINE.format(S1), 'Online 0\nerror'):
             with self.subTest(text=text), self.assertRaises(InvalidData):

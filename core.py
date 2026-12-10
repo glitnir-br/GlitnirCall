@@ -3,7 +3,7 @@ import re
 from dataclasses import dataclass
 
 STEAM = re.compile(r"7656119\d{10}\Z")
-PLAYER = re.compile(r"^.+? Steam ID:(7656119\d{10}) Position: \([^\r\n]+?\) Zone: \([^\r\n]+?\) Player ID:\d+ HP:[\d.]+/[\d.]+ Public position: (?:True|False) Platform name:.*$")
+PLAYER = re.compile(r"^.+? Steam ID:(7656119\d{10}) Position: \([^\r\n]+?\) Zone: \([^\r\n]+?\) Player ID:-?\d+ HP:[\d.]+/[\d.]+ Public position: (?:True|False) Platform name:.*$")
 
 
 class InvalidData(ValueError):
