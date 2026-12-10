@@ -104,6 +104,7 @@ class Monitor(discord.Client):
         self.tasks = []
         self.generation = 0
         self.reports = {}
+        self.status_messages = {}
         self.session = None
 
     async def setup_hook(self):
@@ -184,6 +185,7 @@ class Monitor(discord.Client):
                 state.reset()
                 if isinstance(exc, InvalidData):
                     log.warning('%s: detalhe da validação: %s', server.name, exc)
+                await self.update_status(server, None)
                 await self.report(('error', server.name, type(exc).__name__), f'{server.name}: consulta indisponível ou inválida ({type(exc).__name__}); tolerâncias reiniciadas.')
             await asyncio.sleep(self.cfg.interval)
 
@@ -204,19 +206,56 @@ class Monitor(discord.Client):
         self.guild_ready()
         log.info('%s: consulta concluída; %d jogador(es) online', server.name, len(online))
         state.retain(online)
+        outside, unknown = [], []
         for steam in online:
             matches = registry.get(steam, set())
             if len(matches) != 1:
+                unknown.append(steam)
                 state.entries.pop(steam, None)
                 await self.report(('identity', server.name, steam), f'{server.name}: SteamID {steam} sem cadastro inequívoco; fiscalização suspensa para o jogador.')
                 continue
             discord_id = next(iter(matches))
             in_call, member = self.voice(guild, discord_id)
+            if not in_call:
+                outside.append((steam, member))
             entry = state.observe(steam, discord_id, in_call, time.monotonic())
             if not entry or entry.handled:
                 continue
             if time.monotonic() - entry.since >= self.cfg.grace:
                 await self.enforce(server, state, steam, entry)
+        await self.update_status(server, (outside, unknown))
+
+    async def update_status(self, server, result):
+        channel = self.get_channel(self.cfg.admin)
+        if not channel or channel.guild.id != self.cfg.guild:
+            log.warning('%s: canal administrativo indisponível para listagem', server.name)
+            return
+        marker = f'📋 Jogadores fora de call — {server.name}'
+        if result is None:
+            content = marker + '\n⚠️ Consulta indisponível; lista temporariamente desconhecida.'
+        else:
+            outside, unknown = result
+            lines = [f'• {member.mention} (`{steam}`)' for steam, member in sorted(outside, key=lambda item: item[0])]
+            content = marker + '\n' + ('\n'.join(lines) if lines else 'Nenhum jogador identificado fora de call.')
+            if unknown:
+                content += '\n\nSituação desconhecida (identidade não confirmada):\n' + '\n'.join(f'• `{steam}`' for steam in sorted(unknown))
+        if len(content) > 2000:
+            content = marker + '\n⚠️ Lista excede o limite do Discord; consulte os logs.'
+        try:
+            message = self.status_messages.get(server.name)
+            if message is None:
+                async for candidate in channel.history(limit=100):
+                    if candidate.author.id == self.user.id and candidate.content.startswith(marker + '\n'):
+                        message = candidate
+                        break
+            if message is None:
+                message = await channel.send(content, allowed_mentions=discord.AllowedMentions.none())
+            elif message.content != content:
+                await message.edit(content=content, allowed_mentions=discord.AllowedMentions.none())
+            self.status_messages[server.name] = message
+        except discord.HTTPException:
+            self.status_messages.pop(server.name, None)
+            log.warning('%s: não foi possível atualizar a listagem no canal administrativo', server.name)
 
     async def enforce(self, server, state, steam, entry):
         generation = self.generation

@@ -20,6 +20,8 @@ Antes de operar, teste resolução de `glitnir-bot`, porta e autenticação entr
 
 ## Operação
 
+O canal definido em `CANAL_ADMIN_ID` recebe uma mensagem de acompanhamento por servidor, atualizada a cada consulta com os jogadores identificados fora da call. Jogadores sem identificação inequívoca aparecem separadamente com situação desconhecida. Se a consulta falhar, a mensagem informa que a lista está indisponível. O bot precisa de permissão para visualizar o histórico e enviar mensagens no canal; após reiniciar, procura a mensagem entre as 100 mais recentes.
+
 Configure `TEMPO_TOLERANCIA_SEGUNDOS` (padrão 300), intervalo, timeout e canais. A mensagem privada é enviada uma vez por período; `CONTINUAR_SE_DM_FALHAR=false` impede a desconexão se a mensagem falhar. A tolerância reinicia após falhas ou reconexões. Identidades não cadastradas ou ambíguas são informadas no canal administrativo, com limitação de frequência.
 
 Antes de operar, valide API, VLAN, RCON, estados de voz, identifica??es reais e permiss?es do canal de avisos. Antes de enviar um aviso, o bot consulta novamente o RCON e a API e confere o estado de voz. As observa??es s?o peri?dicas e n?o constituem uma transa??o at?mica entre servi?os.
