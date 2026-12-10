@@ -3,6 +3,7 @@ import logging
 import os
 import time
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from urllib.parse import urlsplit
 
 import aiohttp
@@ -106,6 +107,7 @@ class Monitor(discord.Client):
         self.generation = 0
         self.reports = {}
         self.status_messages = {}
+        self.status_last_success = {}
         self.session = None
 
     async def setup_hook(self):
@@ -244,6 +246,10 @@ class Monitor(discord.Client):
         if len(description) > 4096:
             description = '⚠️ Lista excede o limite do Discord; consulte os logs.'
         embed = discord.Embed(title=marker, description=description, color=discord.Color.orange() if result is None else discord.Color.blurple())
+        if result is not None:
+            self.status_last_success[server.name] = datetime.now(timezone.utc)
+        last_success = self.status_last_success.get(server.name)
+        embed.set_footer(text=('Última consulta bem-sucedida: ' + last_success.strftime('%d/%m/%Y %H:%M:%S UTC')) if last_success else 'Nenhuma consulta bem-sucedida desde a inicialização')
         try:
             message = self.status_messages.get(server.name)
             if message is None:
