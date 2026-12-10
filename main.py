@@ -182,6 +182,8 @@ class Monitor(discord.Client):
                 raise
             except Exception as exc:
                 state.reset()
+                if isinstance(exc, InvalidData):
+                    log.warning('%s: detalhe da validação: %s', server.name, exc)
                 await self.report(('error', server.name, type(exc).__name__), f'{server.name}: consulta indisponível ou inválida ({type(exc).__name__}); tolerâncias reiniciadas.')
             await asyncio.sleep(self.cfg.interval)
 
