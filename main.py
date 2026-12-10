@@ -279,7 +279,7 @@ class Monitor(discord.Client):
         channel = self.get_channel(self.cfg.notice)
         if channel and channel.guild.id == self.cfg.guild:
             try:
-                await channel.send(f'⚠️ {member.mention} está jogando em {server.name.replace("server_", "Server ")} fora de uma call válida há pelo menos {self.cfg.grace} segundos.', allowed_mentions=discord.AllowedMentions(users=[member], roles=False, everyone=False))
+                await channel.send(f'👋 Olá, {member.mention}! Vimos que você está jogando no {server.name.replace("server_", "Server ")} e ainda não está em uma call. Conforme as regras do servidor, pedimos que entre e permaneça em uma call enquanto joga. Assim, ajudamos a manter nosso Discord mais vivo e movimentado. Contamos com você! 💙', allowed_mentions=discord.AllowedMentions(users=[member], roles=False, everyone=False))
                 log.info('%s: aviso de jogador fora da call enviado ao canal configurado', server.name)
                 return
             except discord.HTTPException:
