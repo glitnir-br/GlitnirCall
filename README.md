@@ -20,7 +20,7 @@ Antes de operar, teste resolução de `glitnir-bot`, porta e autenticação entr
 
 ## Operação
 
-O canal definido em `CANAL_ADMIN_ID` recebe uma mensagem de acompanhamento por servidor, atualizada a cada consulta com os jogadores identificados fora da call. Jogadores sem identificação inequívoca aparecem separadamente com situação desconhecida. Se a consulta falhar, a mensagem informa que a lista está indisponível. O bot precisa de permissão para visualizar o histórico e enviar mensagens no canal; após reiniciar, procura a mensagem entre as 100 mais recentes.
+O canal definido em `CANAL_LISTAGEM_ID` recebe um card de acompanhamento por servidor, atualizado a cada consulta com os jogadores identificados fora da call. Jogadores sem identificação inequívoca aparecem separadamente com situação desconhecida. Se a consulta falhar, o card informa que a lista está indisponível. O bot precisa de permissão para visualizar o histórico, enviar mensagens e inserir links no canal; após reiniciar, procura a mensagem entre as 100 mais recentes. Os avisos administrativos continuam no `CANAL_ADMIN_ID`.
 
 Configure `TEMPO_TOLERANCIA_SEGUNDOS` (padrão 300), intervalo, timeout e canais. A mensagem privada é enviada uma vez por período; `CONTINUAR_SE_DM_FALHAR=false` impede a desconexão se a mensagem falhar. A tolerância reinicia após falhas ou reconexões. Identidades não cadastradas ou ambíguas são informadas no canal administrativo, com limitação de frequência.
 

@@ -59,6 +59,7 @@ class Config:
             raise ValueError('configure DISCORD_TOKEN e PLAYERS_API_TOKEN ASCII de pelo menos 32 caracteres')
         self.notice = number('CANAL_AVISOS_DESCONEXAO_ID')
         self.admin = number('CANAL_ADMIN_ID')
+        self.status_channel = number('CANAL_LISTAGEM_ID')
         self.interval = number('INTERVALO_SEGUNDOS', '30')
         self.timeout = number('TIMEOUT_SEGUNDOS', '10')
         self.grace = number('TEMPO_TOLERANCIA_SEGUNDOS', '300')
@@ -226,36 +227,37 @@ class Monitor(discord.Client):
         await self.update_status(server, (outside, unknown))
 
     async def update_status(self, server, result):
-        channel = self.get_channel(self.cfg.admin)
+        channel = self.get_channel(self.cfg.status_channel)
         if not channel or channel.guild.id != self.cfg.guild:
-            log.warning('%s: canal administrativo indisponível para listagem', server.name)
+            log.warning('%s: canal de listagem indisponível', server.name)
             return
         marker = f'📋 Jogadores fora de call — {server.name}'
         if result is None:
-            content = marker + '\n⚠️ Consulta indisponível; lista temporariamente desconhecida.'
+            description = '⚠️ Consulta indisponível; lista temporariamente desconhecida.'
         else:
             outside, unknown = result
             lines = [f'• {member.mention} (`{steam}`)' for steam, member in sorted(outside, key=lambda item: item[0])]
-            content = marker + '\n' + ('\n'.join(lines) if lines else 'Nenhum jogador identificado fora de call.')
+            description = '\n'.join(lines) if lines else 'Nenhum jogador identificado fora de call.'
             if unknown:
-                content += '\n\nSituação desconhecida (identidade não confirmada):\n' + '\n'.join(f'• `{steam}`' for steam in sorted(unknown))
-        if len(content) > 2000:
-            content = marker + '\n⚠️ Lista excede o limite do Discord; consulte os logs.'
+                description += '\n\n**Situação desconhecida (identidade não confirmada):**\n' + '\n'.join(f'• `{steam}`' for steam in sorted(unknown))
+        if len(description) > 4096:
+            description = '⚠️ Lista excede o limite do Discord; consulte os logs.'
+        embed = discord.Embed(title=marker, description=description, color=discord.Color.orange() if result is None else discord.Color.blurple())
         try:
             message = self.status_messages.get(server.name)
             if message is None:
                 async for candidate in channel.history(limit=100):
-                    if candidate.author.id == self.user.id and candidate.content.startswith(marker + '\n'):
+                    if candidate.author.id == self.user.id and (candidate.content.startswith(marker + '\n') or any(e.title == marker for e in candidate.embeds)):
                         message = candidate
                         break
             if message is None:
-                message = await channel.send(content, allowed_mentions=discord.AllowedMentions.none())
-            elif message.content != content:
-                await message.edit(content=content, allowed_mentions=discord.AllowedMentions.none())
+                message = await channel.send(embed=embed, allowed_mentions=discord.AllowedMentions.none())
+            else:
+                await message.edit(content=None, embed=embed, allowed_mentions=discord.AllowedMentions.none())
             self.status_messages[server.name] = message
         except discord.HTTPException:
             self.status_messages.pop(server.name, None)
-            log.warning('%s: não foi possível atualizar a listagem no canal administrativo', server.name)
+            log.warning('%s: não foi possível atualizar a listagem no canal configurado', server.name)
 
     async def enforce(self, server, state, steam, entry):
         generation = self.generation
