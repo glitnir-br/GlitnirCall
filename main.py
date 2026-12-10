@@ -187,7 +187,7 @@ class Monitor(discord.Client):
                 if isinstance(exc, InvalidData):
                     log.warning('%s: detalhe da validação: %s', server.name, exc)
                 await self.update_status(server, None)
-                await self.report(('error', server.name, type(exc).__name__), f'{server.name}: consulta indisponível ou inválida ({type(exc).__name__}); tolerâncias reiniciadas.')
+                await self.report(('error', server.name, type(exc).__name__), f'{server.name.replace("server_", "Server ")}: consulta indisponível ou inválida ({type(exc).__name__}); tolerâncias reiniciadas.')
             await asyncio.sleep(self.cfg.interval)
 
     async def cycle(self, server, state):
@@ -213,7 +213,7 @@ class Monitor(discord.Client):
             if len(matches) != 1:
                 unknown.append(steam)
                 state.entries.pop(steam, None)
-                await self.report(('identity', server.name, steam), f'{server.name}: SteamID {steam} sem cadastro inequívoco; fiscalização suspensa para o jogador.')
+                await self.report(('identity', server.name, steam), f'{server.name.replace("server_", "Server ")}: SteamID {steam} sem cadastro inequívoco; fiscalização suspensa para o jogador.')
                 continue
             discord_id = next(iter(matches))
             in_call, member = self.voice(guild, discord_id)
@@ -231,13 +231,14 @@ class Monitor(discord.Client):
         if not channel or channel.guild.id != self.cfg.guild:
             log.warning('%s: canal de listagem indisponível', server.name)
             return
-        marker = f'📋 Jogadores fora de call — {server.name}'
+        marker = f'📋 Jogadores fora de call — {server.name.replace("server_", "Server ")}'
+        old_marker = f'📋 Jogadores fora de call — {server.name}'
         if result is None:
             description = '⚠️ Consulta indisponível; lista temporariamente desconhecida.'
         else:
             outside, unknown = result
-            lines = [f'• {member.mention} (`{steam}`)' for steam, member in sorted(outside, key=lambda item: item[0])]
-            description = '\n'.join(lines) if lines else 'Nenhum jogador identificado fora de call.'
+            lines = [f'👤 {member.mention} - **{discord.utils.escape_markdown(member.display_name)}**\nSteamID: `{steam}`' for steam, member in sorted(outside, key=lambda item: item[0])]
+            description = '\n\n'.join(lines) if lines else 'Nenhum jogador identificado fora de call.'
             if unknown:
                 description += '\n\n**Situação desconhecida (identidade não confirmada):**\n' + '\n'.join(f'• `{steam}`' for steam in sorted(unknown))
         if len(description) > 4096:
@@ -247,7 +248,7 @@ class Monitor(discord.Client):
             message = self.status_messages.get(server.name)
             if message is None:
                 async for candidate in channel.history(limit=100):
-                    if candidate.author.id == self.user.id and (candidate.content.startswith(marker + '\n') or any(e.title == marker for e in candidate.embeds)):
+                    if candidate.author.id == self.user.id and (candidate.content.startswith((marker + '\n', old_marker + '\n')) or any(e.title in (marker, old_marker) for e in candidate.embeds)):
                         message = candidate
                         break
             if message is None:
@@ -272,7 +273,7 @@ class Monitor(discord.Client):
         channel = self.get_channel(self.cfg.notice)
         if channel and channel.guild.id == self.cfg.guild:
             try:
-                await channel.send(f'⚠️ {member.mention} está jogando em {server.name} fora de uma call válida há pelo menos {self.cfg.grace} segundos.', allowed_mentions=discord.AllowedMentions(users=[member], roles=False, everyone=False))
+                await channel.send(f'⚠️ {member.mention} está jogando em {server.name.replace("server_", "Server ")} fora de uma call válida há pelo menos {self.cfg.grace} segundos.', allowed_mentions=discord.AllowedMentions(users=[member], roles=False, everyone=False))
                 log.info('%s: aviso de jogador fora da call enviado ao canal configurado', server.name)
                 return
             except discord.HTTPException:

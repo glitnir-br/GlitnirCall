@@ -17,10 +17,11 @@ class StatusTest(unittest.IsolatedAsyncioTestCase):
                               get_channel=lambda _: channel, status_messages={},
                               user=SimpleNamespace(id=1))
         server = Server('server_1', 'example', 1, 'secret')
-        member = SimpleNamespace(mention='<@5>')
+        member = SimpleNamespace(mention='<@5>', display_name='zuki')
         await Monitor.update_status(bot, server, ([('76561199146608294', member)], ['76561198174946413']))
         text = channel.send.await_args.kwargs['embed'].description
         self.assertIn('<@5>', text)
+        self.assertIn('**zuki**\nSteamID: `76561199146608294`', text)
         self.assertIn('Situação desconhecida', text)
         await Monitor.update_status(bot, server, None)
         self.assertIn('Consulta indisponível', message.edit.await_args.kwargs['embed'].description)
