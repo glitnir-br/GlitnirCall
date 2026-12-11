@@ -62,6 +62,7 @@ class Config:
         self.admin = number('CANAL_ADMIN_ID')
         self.status_channel = number('CANAL_LISTAGEM_ID')
         self.interval = number('INTERVALO_SEGUNDOS', '30')
+        self.broadcast_interval = number('INTERVALO_BROADCAST_SEGUNDOS', '1800')
         self.timeout = number('TIMEOUT_SEGUNDOS', '10')
         self.mode = os.getenv('CALLS_MODO', 'qualquer').lower().strip()
         self.channels, self.categories = ids('CANAIS_PERMITIDOS_IDS'), ids('CATEGORIAS_PERMITIDAS_IDS')
@@ -107,6 +108,7 @@ class Monitor(discord.Client):
         self.reports = {}
         self.status_messages = {}
         self.status_last_success = {}
+        self.broadcast_last_attempt = {}
         self.session = None
 
     async def setup_hook(self):
@@ -229,7 +231,24 @@ class Monitor(discord.Client):
                 await self.send_private_notice(member, online[steam], server)
             if not entry.handled:
                 await self.enforce(server, state, steam, entry)
+        if outside and generation == self.generation:
+            guild = self.guild_ready()
+            if any(not self.voice(guild, member.id)[0] for _, member in outside):
+                await self.broadcast(server)
         await self.update_status(server, (outside, unknown))
+
+    async def broadcast(self, server):
+        now = time.monotonic()
+        last = self.broadcast_last_attempt.get(server.name)
+        if last is not None and now - last < self.cfg.broadcast_interval:
+            return
+        # Conta tentativas também para não repetir rapidamente após falhas.
+        self.broadcast_last_attempt[server.name] = now
+        try:
+            await rcon(server, 'say Jogando no servidor? Entre em uma call no Discord e participe com a comunidade!', self.cfg.timeout)
+            log.info('%s: comando de mensagem geral enviado', server.name)
+        except Exception:
+            log.warning('%s: falha ao enviar mensagem geral', server.name)
 
     async def update_status(self, server, result):
         channel = self.get_channel(self.cfg.status_channel)
