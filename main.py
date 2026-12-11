@@ -283,30 +283,44 @@ class Monitor(discord.Client):
 
     async def send_private_notice(self, member, player_name, server):
         outcome = None
+        safe_name = discord.utils.escape_mentions(discord.utils.escape_markdown(player_name))
+        message = discord.Embed(
+            title='🎙️ Vamos entrar em call?',
+            description=(
+                f'Olá, **{safe_name}**! 👋\n\n'
+                'Vimos que você está jogando e ainda não está em uma call. '
+                'Conforme as regras do servidor, pedimos que **entre e permaneça em uma call** enquanto joga.\n\n'
+                'Assim, ajudamos a manter nosso Discord mais vivo e movimentado. Contamos com você! 💙'
+            ),
+            color=discord.Color.blurple(),
+        )
+        message.set_footer(text='Comunidade Glitnir')
         try:
             await member.send(
-                f'Olá, **{discord.utils.escape_markdown(player_name)}**! Vimos que você está jogando e ainda não está em uma call. '
-                'Conforme as regras do servidor, pedimos que entre e permaneça em uma call enquanto joga. '
-                'Assim, ajudamos a manter nosso Discord mais vivo e movimentado. Contamos com você!',
+                embed=message,
                 allowed_mentions=discord.AllowedMentions.none(),
             )
-            outcome = 'Mensagem privada enviada (aceita pelo Discord).'
+            outcome = ('✅ Mensagem enviada', 'A mensagem foi aceita pelo Discord. A leitura não é confirmada.', discord.Color.green())
             log.info('%s: mensagem privada aceita pelo Discord para o jogador %s', server.name, member.id)
         except discord.Forbidden as exc:
-            outcome = f'Mensagem privada recusada pelo Discord (HTTP {exc.status}, código {exc.code}).'
+            outcome = ('🚫 Mensagem recusada', f'O Discord recusou o envio.\n**HTTP:** {exc.status} · **Código:** {exc.code}', discord.Color.red())
             log.warning('%s: Discord recusou mensagem privada para o jogador %s (HTTP %s, código %s); confira bloqueio e privacidade', server.name, member.id, exc.status, exc.code)
         except discord.HTTPException as exc:
-            outcome = f'Falha ao enviar mensagem privada (HTTP {exc.status}, código {exc.code}).'
+            outcome = ('⚠️ Falha no envio', f'O Discord retornou um erro.\n**HTTP:** {exc.status} · **Código:** {exc.code}', discord.Color.orange())
             log.warning('%s: falha do Discord ao enviar mensagem privada ao jogador %s (HTTP %s, código %s)', server.name, member.id, exc.status, exc.code)
         except (aiohttp.ClientError, asyncio.TimeoutError, OSError) as exc:
-            outcome = 'Resultado do envio desconhecido por falha de conexão.'
+            outcome = ('⚠️ Resultado desconhecido', 'Não foi possível confirmar o envio por uma falha de conexão.', discord.Color.orange())
             log.warning('%s: erro de conexão ao enviar mensagem privada ao jogador %s (%s)', server.name, member.id, type(exc).__name__)
         channel = self.get_channel(self.cfg.notice)
         if channel and getattr(getattr(channel, 'guild', None), 'id', None) == self.cfg.guild:
             try:
-                safe_name = discord.utils.escape_mentions(discord.utils.escape_markdown(player_name))
+                card = discord.Embed(title=outcome[0], description=outcome[1], color=outcome[2], timestamp=datetime.now(timezone.utc))
+                card.add_field(name='👤 Jogador', value=safe_name[:1024], inline=True)
+                card.add_field(name='🆔 Discord ID', value=str(member.id), inline=True)
+                card.add_field(name='🖥️ Servidor', value=server.name.replace('server_', 'Server '), inline=True)
+                card.set_footer(text='Glitnir Call · Mensagem privada')
                 await channel.send(
-                    f'{server.name.replace("server_", "Server ")} | Jogador: {safe_name} | Discord ID: {member.id} | {outcome}',
+                    embed=card,
                     allowed_mentions=discord.AllowedMentions.none(),
                 )
                 return

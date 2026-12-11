@@ -73,8 +73,8 @@ class NoticeTest(unittest.IsolatedAsyncioTestCase):
     async def test_private_notice_uses_game_name(self):
         member = SimpleNamespace(id=5, send=AsyncMock())
         await Monitor.send_private_notice(self.bot, member, 'Nome no Jogo', self.server)
-        self.assertIn('**Nome no Jogo**', member.send.await_args.args[0])
-        self.assertIn('Mensagem privada enviada', self.channel.send.await_args.args[0])
+        self.assertIn('**Nome no Jogo**', member.send.await_args.kwargs['embed'].description)
+        self.assertIn('Mensagem enviada', self.channel.send.await_args.kwargs['embed'].title)
         self.assertFalse(self.channel.send.await_args.kwargs['allowed_mentions'].users)
 
     async def test_private_notice_failure_is_logged_and_does_not_raise(self):
@@ -83,13 +83,13 @@ class NoticeTest(unittest.IsolatedAsyncioTestCase):
         member = SimpleNamespace(id=5, send=AsyncMock(side_effect=discord.Forbidden(response, {'code': 50278, 'message': 'Forbidden'})))
         await Monitor.send_private_notice(self.bot, member, 'Nome no Jogo', self.server)
         member.send.assert_awaited_once()
-        self.assertIn('recusada', self.channel.send.await_args.args[0])
-        self.assertIn('50278', self.channel.send.await_args.args[0])
+        self.assertIn('recusada', self.channel.send.await_args.kwargs['embed'].title)
+        self.assertIn('50278', self.channel.send.await_args.kwargs['embed'].description)
 
     async def test_private_notice_network_failure_is_unknown(self):
         member = SimpleNamespace(id=5, send=AsyncMock(side_effect=TimeoutError()))
         await Monitor.send_private_notice(self.bot, member, 'Nome no Jogo', self.server)
-        self.assertIn('desconhecido', self.channel.send.await_args.args[0])
+        self.assertIn('desconhecido', self.channel.send.await_args.kwargs['embed'].title)
 
 
 if __name__ == '__main__':
