@@ -291,8 +291,13 @@ class Monitor(discord.Client):
                 'Assim, ajudamos a manter nosso Discord mais vivo e movimentado. Contamos com você!',
                 allowed_mentions=discord.AllowedMentions.none(),
             )
-        except discord.HTTPException:
-            log.warning('%s: não foi possível enviar mensagem privada ao jogador', server.name)
+            log.info('%s: mensagem privada aceita pelo Discord para o jogador %s', server.name, member.id)
+        except discord.Forbidden as exc:
+            log.warning('%s: Discord recusou mensagem privada para o jogador %s (HTTP %s, código %s); confira bloqueio e privacidade', server.name, member.id, exc.status, exc.code)
+        except discord.HTTPException as exc:
+            log.warning('%s: falha do Discord ao enviar mensagem privada ao jogador %s (HTTP %s, código %s)', server.name, member.id, exc.status, exc.code)
+        except (aiohttp.ClientError, asyncio.TimeoutError, OSError) as exc:
+            log.warning('%s: erro de conexão ao enviar mensagem privada ao jogador %s (%s)', server.name, member.id, type(exc).__name__)
 
     async def whisper(self, server, steam, player_name):
         # Aspas e barras podem alterar a interpretação do comando RCON.

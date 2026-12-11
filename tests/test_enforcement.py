@@ -79,14 +79,14 @@ class NoticeTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sleep.await_args_list[0].args, (1800,))
 
     async def test_private_notice_uses_game_name(self):
-        member = SimpleNamespace(send=AsyncMock())
+        member = SimpleNamespace(id=5, send=AsyncMock())
         await Monitor.send_private_notice(self.bot, member, 'Nome no Jogo', self.server)
         self.assertIn('**Nome no Jogo**', member.send.await_args.args[0])
 
     async def test_private_notice_failure_is_logged_and_does_not_raise(self):
         import discord
         response = SimpleNamespace(status=403, reason='Forbidden')
-        member = SimpleNamespace(send=AsyncMock(side_effect=discord.Forbidden(response, 'Forbidden')))
+        member = SimpleNamespace(id=5, send=AsyncMock(side_effect=discord.Forbidden(response, 'Forbidden')))
         await Monitor.send_private_notice(self.bot, member, 'Nome no Jogo', self.server)
         member.send.assert_awaited_once()
 
