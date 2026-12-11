@@ -64,6 +64,7 @@ class Config:
         self.interval = number('INTERVALO_SEGUNDOS', '30')
         self.broadcast_interval = number('INTERVALO_BROADCAST_SEGUNDOS', '1800')
         self.timeout = number('TIMEOUT_SEGUNDOS', '10')
+        self.admin_bypass = flag('BYPASS_ADMIN_ATIVADO', 'false')
         self.mode = os.getenv('CALLS_MODO', 'qualquer').lower().strip()
         self.channels, self.categories = ids('CANAIS_PERMITIDOS_IDS'), ids('CATEGORIAS_PERMITIDAS_IDS')
         if self.mode not in ('qualquer', 'lista') or (self.mode == 'lista' and not (self.channels or self.categories)):
@@ -199,10 +200,12 @@ class Monitor(discord.Client):
         online = parse_players(await rcon(server, 'players', self.cfg.timeout))
         registry = await self.registry(server)
         # A lista não possui contagem; não inferimos ausência a partir dela.
+        admin_states = {}
         try:
             admins = await rcon(server, 'adminlist', self.cfg.timeout)
             for steam in online:
-                log.info('%s: %s administrador=%s', server.name, steam, admin_status(admins, steam))
+                admin_states[steam] = admin_status(admins, steam)
+                log.info('%s: %s administrador=%s', server.name, steam, admin_states[steam])
         except Exception:
             log.warning('%s: não foi possível consultar administradores', server.name)
         if generation != self.generation:
@@ -212,6 +215,10 @@ class Monitor(discord.Client):
         state.retain(online)
         outside, unknown = [], []
         for steam in online:
+            if self.cfg.admin_bypass and admin_states.get(steam) == 'sim':
+                state.entries.pop(steam, None)
+                log.info('%s: %s isento por bypass de administrador', server.name, steam)
+                continue
             matches = registry.get(steam, set())
             if len(matches) != 1:
                 unknown.append(steam)

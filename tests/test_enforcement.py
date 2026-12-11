@@ -38,7 +38,7 @@ class NoticeTest(unittest.IsolatedAsyncioTestCase):
     async def test_cycle_sends_each_time_outside_call(self):
         state = Tolerances()
         bot = SimpleNamespace(
-            cfg=SimpleNamespace(timeout=1), generation=0,
+            cfg=SimpleNamespace(timeout=1, admin_bypass=False), generation=0,
             guild_ready=lambda: object(), registry=AsyncMock(return_value={S1: {5}}),
             voice=lambda guild, member: (False, self.member),
             whisper=AsyncMock(), send_private_notice=AsyncMock(), broadcast=AsyncMock(), report=AsyncMock(), update_status=AsyncMock())
@@ -53,6 +53,19 @@ class NoticeTest(unittest.IsolatedAsyncioTestCase):
         bot.broadcast.assert_not_awaited()
         self.assertEqual(bot.whisper.await_args.args, (self.server, S1, 'EzeSkr'))
         self.assertNotIn(S1, state.entries)
+
+    async def test_admin_bypass_only_when_confirmed_and_enabled(self):
+        for enabled, admin_response, expected in [(True, S1 + '\n', 0), (False, S1 + '\n', 1), (True, '', 1), (True, 'erro', 1)]:
+            with self.subTest(enabled=enabled, response=admin_response):
+                bot = SimpleNamespace(
+                    cfg=SimpleNamespace(timeout=1, admin_bypass=enabled), generation=0,
+                    guild_ready=lambda: object(), registry=AsyncMock(return_value={S1: {5}}),
+                    voice=lambda guild, member: (False, self.member), whisper=AsyncMock(),
+                    send_private_notice=AsyncMock(), report=AsyncMock(), update_status=AsyncMock())
+                with patch('main.rcon', AsyncMock(side_effect=[self.online, admin_response])):
+                    await Monitor.cycle(bot, self.server, Tolerances())
+                self.assertEqual(bot.whisper.await_count, expected)
+                self.assertEqual(bot.send_private_notice.await_count, expected)
 
     async def test_broadcast_does_not_query_players_or_discord(self):
         bot = SimpleNamespace(cfg=SimpleNamespace(timeout=1))
