@@ -108,12 +108,12 @@ class Monitor(discord.Client):
         self.reports = {}
         self.status_messages = {}
         self.status_last_success = {}
-        self.broadcast_last_attempt = {}
         self.session = None
 
     async def setup_hook(self):
         self.session = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=self.cfg.timeout), headers={'Authorization': 'Bearer ' + self.cfg.api_token})
         self.tasks = [asyncio.create_task(self.loop_server(s), name=s.name) for s in self.cfg.servers]
+        self.tasks += [asyncio.create_task(self.loop_broadcast(s), name=f'{s.name}-broadcast') for s in self.cfg.servers]
 
     async def close(self):
         for task in self.tasks:
@@ -231,21 +231,16 @@ class Monitor(discord.Client):
                 await self.send_private_notice(member, online[steam], server)
             if not entry.handled:
                 await self.enforce(server, state, steam, entry)
-        if outside and generation == self.generation:
-            guild = self.guild_ready()
-            if any(not self.voice(guild, member.id)[0] for _, member in outside):
-                await self.broadcast(server)
         await self.update_status(server, (outside, unknown))
 
+    async def loop_broadcast(self, server):
+        while True:
+            await self.broadcast(server)
+            await asyncio.sleep(self.cfg.broadcast_interval)
+
     async def broadcast(self, server):
-        now = time.monotonic()
-        last = self.broadcast_last_attempt.get(server.name)
-        if last is not None and now - last < self.cfg.broadcast_interval:
-            return
-        # Conta tentativas também para não repetir rapidamente após falhas.
-        self.broadcast_last_attempt[server.name] = now
         try:
-            await rcon(server, 'say Jogando no servidor? Entre em uma call no Discord e participe com a comunidade!', self.cfg.timeout)
+            await rcon(server, 'consoleCommand broadcast center Jogando no servidor? Entre em uma call no Discord e participe com a comunidade!', self.cfg.timeout)
             log.info('%s: comando de mensagem geral enviado', server.name)
         except Exception:
             log.warning('%s: falha ao enviar mensagem geral', server.name)

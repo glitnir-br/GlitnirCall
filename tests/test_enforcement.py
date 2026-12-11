@@ -58,19 +58,25 @@ class NoticeTest(unittest.IsolatedAsyncioTestCase):
             await Monitor.cycle(bot, self.server, state)
         self.assertEqual(bot.whisper.await_count, 2)
         self.assertEqual(bot.send_private_notice.await_count, 2)
-        self.assertEqual(bot.broadcast.await_count, 2)
+        bot.broadcast.assert_not_awaited()
         self.assertEqual(bot.whisper.await_args.args, (self.server, S1, 'EzeSkr'))
         self.assertNotIn(S1, state.entries)
 
-    async def test_broadcast_interval_is_independent_and_limits_retries(self):
-        bot = SimpleNamespace(cfg=SimpleNamespace(timeout=1, broadcast_interval=1800), broadcast_last_attempt={})
-        with patch('main.time.monotonic', side_effect=[100, 101, 1900, 1901]), patch('main.rcon', AsyncMock(side_effect=['ok', TimeoutError(), 'ok'])) as rcon:
+    async def test_broadcast_does_not_query_players_or_discord(self):
+        bot = SimpleNamespace(cfg=SimpleNamespace(timeout=1))
+        with patch('main.rcon', AsyncMock(return_value='ok')) as rcon:
             await Monitor.broadcast(bot, self.server)
-            await Monitor.broadcast(bot, self.server)
-            await Monitor.broadcast(bot, self.server)
-            await Monitor.broadcast(bot, self.server)
-        self.assertEqual(rcon.await_count, 2)
-        self.assertIn('say Jogando no servidor?', rcon.await_args.args[1])
+        self.assertEqual(rcon.await_count, 1)
+        self.assertEqual(rcon.await_args.args[1], 'consoleCommand broadcast center Jogando no servidor? Entre em uma call no Discord e participe com a comunidade!')
+
+    async def test_broadcast_loop_uses_own_interval(self):
+        import asyncio
+        bot = SimpleNamespace(cfg=SimpleNamespace(broadcast_interval=1800), broadcast=AsyncMock())
+        with patch('main.asyncio.sleep', AsyncMock(side_effect=[None, asyncio.CancelledError()])) as sleep:
+            with self.assertRaises(asyncio.CancelledError):
+                await Monitor.loop_broadcast(bot, self.server)
+        self.assertEqual(bot.broadcast.await_count, 2)
+        self.assertEqual(sleep.await_args_list[0].args, (1800,))
 
     async def test_private_notice_uses_game_name(self):
         member = SimpleNamespace(send=AsyncMock())
