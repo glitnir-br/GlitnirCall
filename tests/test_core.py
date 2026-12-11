@@ -10,12 +10,12 @@ LINE = 'EzeSkr Steam ID:{} Position: (-2485 39.24 -1256.61) Zone: (-39 -20) Play
 class ParsersTest(unittest.TestCase):
     def test_real_response_and_line_endings(self):
         for sep in ('\n', '\r\n'):
-            self.assertEqual(parse_players(sep.join(['Online 2', LINE.format(S1), LINE.format(S2)])), {S1, S2})
-        self.assertEqual(parse_players('Online 0\n'), set())
+            self.assertEqual(parse_players(sep.join(['Online 2', LINE.format(S1), LINE.format(S2)])), {S1: 'EzeSkr', S2: 'EzeSkr'})
+        self.assertEqual(parse_players('Online 0\n'), {})
 
     def test_negative_player_id(self):
         negative = LINE.format(S1).replace('Player ID:3184018082', 'Player ID:-905150814')
-        self.assertEqual(parse_players('Online 2\n' + negative + '\n' + LINE.format(S2)), {S1, S2})
+        self.assertEqual(parse_players('Online 2\n' + negative + '\n' + LINE.format(S2)), {S1: 'EzeSkr', S2: 'EzeSkr'})
 
     def test_invalid_and_truncated(self):
         for text in ('', 'garbage', 'Online 2\n' + LINE.format(S1), 'Online 1\n' + LINE.format(S1)[:-15], 'Online 2\n' + LINE.format(S1) + '\n' + LINE.format(S1), 'Online 0\nerror'):

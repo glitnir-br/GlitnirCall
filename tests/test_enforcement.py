@@ -30,6 +30,49 @@ class NoticeTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn('<@5>', self.channel.send.await_args.args[0])
         self.assertTrue(self.entry.handled)
 
+    async def test_whisper_uses_steam_and_game_name(self):
+        with patch('main.rcon', AsyncMock(return_value='ok')) as rcon:
+            await Monitor.whisper(self.bot, self.server, S1, 'Nome no Jogo')
+        command = rcon.await_args.args[1]
+        self.assertTrue(command.startswith(f'whisper {S1} Olá, Nome no Jogo!'))
+        self.assertIn('Contamos com você!', command)
+
+    async def test_whisper_failure_and_unsafe_name(self):
+        with patch('main.rcon', AsyncMock(side_effect=TimeoutError())) as rcon:
+            await Monitor.whisper(self.bot, self.server, S1, 'EzeSkr')
+            await Monitor.whisper(self.bot, self.server, S1, 'Nome "inválido"')
+        self.assertEqual(rcon.await_count, 1)
+
+    async def test_cycle_sends_each_time_outside_call(self):
+        state = Tolerances()
+        bot = SimpleNamespace(
+            cfg=SimpleNamespace(timeout=1), generation=0,
+            guild_ready=lambda: object(), registry=AsyncMock(return_value={S1: {5}}),
+            voice=lambda guild, member: (False, self.member),
+            whisper=AsyncMock(), send_private_notice=AsyncMock(), enforce=AsyncMock(), report=AsyncMock(), update_status=AsyncMock())
+        with patch('main.rcon', AsyncMock(side_effect=[self.online, '', self.online, '', self.online, ''])):
+            await Monitor.cycle(bot, self.server, state)
+            await Monitor.cycle(bot, self.server, state)
+            self.assertEqual(bot.whisper.await_count, 2)
+            bot.voice = lambda guild, member: (True, self.member)
+            await Monitor.cycle(bot, self.server, state)
+        self.assertEqual(bot.whisper.await_count, 2)
+        self.assertEqual(bot.send_private_notice.await_count, 2)
+        self.assertEqual(bot.whisper.await_args.args, (self.server, S1, 'EzeSkr'))
+        self.assertNotIn(S1, state.entries)
+
+    async def test_private_notice_uses_game_name(self):
+        member = SimpleNamespace(send=AsyncMock())
+        await Monitor.send_private_notice(self.bot, member, 'Nome no Jogo', self.server)
+        self.assertIn('**Nome no Jogo**', member.send.await_args.args[0])
+
+    async def test_private_notice_failure_is_logged_and_does_not_raise(self):
+        import discord
+        response = SimpleNamespace(status=403, reason='Forbidden')
+        member = SimpleNamespace(send=AsyncMock(side_effect=discord.Forbidden(response, 'Forbidden')))
+        await Monitor.send_private_notice(self.bot, member, 'Nome no Jogo', self.server)
+        member.send.assert_awaited_once()
+
     async def test_ambiguous_identity_or_back_in_call_prevents_notice(self):
         with patch('main.rcon', AsyncMock(return_value=self.online)):
             self.bot.registry.return_value = {S1: {5, 6}}

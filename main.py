@@ -63,7 +63,6 @@ class Config:
         self.status_channel = number('CANAL_LISTAGEM_ID')
         self.interval = number('INTERVALO_SEGUNDOS', '30')
         self.timeout = number('TIMEOUT_SEGUNDOS', '10')
-        self.grace = number('TEMPO_TOLERANCIA_SEGUNDOS', '300')
         self.mode = os.getenv('CALLS_MODO', 'qualquer').lower().strip()
         self.channels, self.categories = ids('CANAIS_PERMITIDOS_IDS'), ids('CATEGORIAS_PERMITIDAS_IDS')
         if self.mode not in ('qualquer', 'lista') or (self.mode == 'lista' and not (self.channels or self.categories)):
@@ -131,7 +130,7 @@ class Monitor(discord.Client):
         if member.guild.id != self.cfg.guild:
             return
         self.generation += 1
-        # Entradas válidas cancelam imediatamente a tolerância, inclusive entre ciclos.
+        # Entradas válidas encerram o período fora da call, inclusive entre ciclos.
         if self.valid_channel(after.channel):
             for state in self.timers.values():
                 for steam, entry in list(state.entries.items()):
@@ -189,7 +188,7 @@ class Monitor(discord.Client):
                 if isinstance(exc, InvalidData):
                     log.warning('%s: detalhe da validação: %s', server.name, exc)
                 await self.update_status(server, None)
-                await self.report(('error', server.name, type(exc).__name__), f'{server.name.replace("server_", "Server ")}: consulta indisponível ou inválida ({type(exc).__name__}); tolerâncias reiniciadas.')
+                await self.report(('error', server.name, type(exc).__name__), f'{server.name.replace("server_", "Server ")}: consulta indisponível ou inválida ({type(exc).__name__}); monitoramento reiniciado.')
             await asyncio.sleep(self.cfg.interval)
 
     async def cycle(self, server, state):
@@ -222,9 +221,13 @@ class Monitor(discord.Client):
             if not in_call:
                 outside.append((steam, member))
             entry = state.observe(steam, discord_id, in_call, time.monotonic())
-            if not entry or entry.handled:
+            if not entry:
                 continue
-            if time.monotonic() - entry.since >= self.cfg.grace:
+            if generation == self.generation and state.entries.get(steam) is entry:
+                await self.whisper(server, steam, online[steam])
+            if generation == self.generation and state.entries.get(steam) is entry and not self.voice(self.guild_ready(), discord_id)[0]:
+                await self.send_private_notice(member, online[steam], server)
+            if not entry.handled:
                 await self.enforce(server, state, steam, entry)
         await self.update_status(server, (outside, unknown))
 
@@ -266,13 +269,38 @@ class Monitor(discord.Client):
             self.status_messages.pop(server.name, None)
             log.warning('%s: não foi possível atualizar a listagem no canal configurado', server.name)
 
+    async def send_private_notice(self, member, player_name, server):
+        try:
+            await member.send(
+                f'Olá, **{discord.utils.escape_markdown(player_name)}**! Vimos que você está jogando e ainda não está em uma call. '
+                'Conforme as regras do servidor, pedimos que entre e permaneça em uma call enquanto joga. '
+                'Assim, ajudamos a manter nosso Discord mais vivo e movimentado. Contamos com você!',
+                allowed_mentions=discord.AllowedMentions.none(),
+            )
+        except discord.HTTPException:
+            log.warning('%s: não foi possível enviar mensagem privada ao jogador', server.name)
+
+    async def whisper(self, server, steam, player_name):
+        # Aspas e barras podem alterar a interpretação do comando RCON.
+        if any(char in player_name for char in ('"', "'", '\\')):
+            log.warning('%s: nome incompatível com o comando whisper; aviso no jogo não enviado', server.name)
+        else:
+            message = (f'Olá, {player_name}! Vimos que você está jogando e ainda não está em uma call. '
+                       'Conforme as regras do servidor, pedimos que entre e permaneça em uma call enquanto joga. '
+                       'Assim, ajudamos a manter nosso Discord mais vivo e movimentado. Contamos com você!')
+            try:
+                await rcon(server, f'whisper {steam} {message}', self.cfg.timeout)
+                log.info('%s: comando whisper enviado; entrega no jogo não confirmada', server.name)
+            except Exception:
+                log.warning('%s: falha ao enviar whisper para o jogador', server.name)
+
     async def enforce(self, server, state, steam, entry):
         generation = self.generation
         online = parse_players(await rcon(server, 'players', self.cfg.timeout))
         registry = await self.registry(server)
         guild = self.guild_ready()
         in_call, member = self.voice(guild, entry.discord_id)
-        if generation != self.generation or state.entries.get(steam) is not entry or steam not in online or registry.get(steam) != {entry.discord_id} or in_call or time.monotonic() - entry.since < self.cfg.grace:
+        if generation != self.generation or state.entries.get(steam) is not entry or steam not in online or registry.get(steam) != {entry.discord_id} or in_call:
             return
         # Um aviso por período fora da call.
         entry.handled = True

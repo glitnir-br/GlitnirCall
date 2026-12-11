@@ -1,9 +1,9 @@
-"""Validação de dados e controle da tolerância, sem dependências de rede."""
+"""Validação de dados e controle dos períodos fora da call."""
 import re
 from dataclasses import dataclass
 
 STEAM = re.compile(r"7656119\d{10}\Z")
-PLAYER = re.compile(r"^.+? Steam ID:(7656119\d{10}) Position: \([^\r\n]+?\) Zone: \([^\r\n]+?\) Player ID:-?\d+ HP:[\d.]+/[\d.]+ Public position: (?:True|False) Platform name:.*$")
+PLAYER = re.compile(r"^(?P<name>.+?) Steam ID:(?P<steam>7656119\d{10}) Position: \([^\r\n]+?\) Zone: \([^\r\n]+?\) Player ID:-?\d+ HP:[\d.]+/[\d.]+ Public position: (?:True|False) Platform name:.*$")
 
 
 class InvalidData(ValueError):
@@ -17,15 +17,18 @@ def parse_players(response):
     count = int(lines[0][7:])
     if len(lines) != count + 1:
         raise InvalidData("contagem players inconsistente ou resposta truncada")
-    ids = []
+    players = {}
     for line in lines[1:]:
         match = PLAYER.fullmatch(line)
         if not match:
             raise InvalidData("linha players inválida ou truncada")
-        ids.append(match.group(1))
-    if len(set(ids)) != count:
-        raise InvalidData("SteamIDs duplicadas")
-    return set(ids)
+        steam, name = match.group('steam'), match.group('name')
+        if steam in players:
+            raise InvalidData("SteamIDs duplicadas")
+        if not name.strip() or ' Steam ID:' in name or any(ord(c) < 32 or ord(c) == 127 for c in name):
+            raise InvalidData("nome de jogador inválido ou ambíguo")
+        players[steam] = name
+    return players
 
 
 def parse_registry(data, guild, server):
@@ -65,7 +68,7 @@ class Tolerances:
         self.entries.clear()
 
     def retain(self, online):
-        for steam in set(self.entries) - online:
+        for steam in set(self.entries) - set(online):
             del self.entries[steam]
 
     def observe(self, steam, discord, in_call, now):
