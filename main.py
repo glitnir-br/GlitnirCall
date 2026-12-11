@@ -229,8 +229,6 @@ class Monitor(discord.Client):
                 await self.whisper(server, steam, online[steam])
             if generation == self.generation and state.entries.get(steam) is entry and not self.voice(self.guild_ready(), discord_id)[0]:
                 await self.send_private_notice(member, online[steam], server)
-            if not entry.handled:
-                await self.enforce(server, state, steam, entry)
         await self.update_status(server, (outside, unknown))
 
     async def loop_broadcast(self, server):
@@ -284,6 +282,7 @@ class Monitor(discord.Client):
             log.warning('%s: não foi possível atualizar a listagem no canal configurado', server.name)
 
     async def send_private_notice(self, member, player_name, server):
+        outcome = None
         try:
             await member.send(
                 f'Olá, **{discord.utils.escape_markdown(player_name)}**! Vimos que você está jogando e ainda não está em uma call. '
@@ -291,13 +290,29 @@ class Monitor(discord.Client):
                 'Assim, ajudamos a manter nosso Discord mais vivo e movimentado. Contamos com você!',
                 allowed_mentions=discord.AllowedMentions.none(),
             )
+            outcome = 'Mensagem privada enviada (aceita pelo Discord).'
             log.info('%s: mensagem privada aceita pelo Discord para o jogador %s', server.name, member.id)
         except discord.Forbidden as exc:
+            outcome = f'Mensagem privada recusada pelo Discord (HTTP {exc.status}, código {exc.code}).'
             log.warning('%s: Discord recusou mensagem privada para o jogador %s (HTTP %s, código %s); confira bloqueio e privacidade', server.name, member.id, exc.status, exc.code)
         except discord.HTTPException as exc:
+            outcome = f'Falha ao enviar mensagem privada (HTTP {exc.status}, código {exc.code}).'
             log.warning('%s: falha do Discord ao enviar mensagem privada ao jogador %s (HTTP %s, código %s)', server.name, member.id, exc.status, exc.code)
         except (aiohttp.ClientError, asyncio.TimeoutError, OSError) as exc:
+            outcome = 'Resultado do envio desconhecido por falha de conexão.'
             log.warning('%s: erro de conexão ao enviar mensagem privada ao jogador %s (%s)', server.name, member.id, type(exc).__name__)
+        channel = self.get_channel(self.cfg.notice)
+        if channel and getattr(getattr(channel, 'guild', None), 'id', None) == self.cfg.guild:
+            try:
+                safe_name = discord.utils.escape_mentions(discord.utils.escape_markdown(player_name))
+                await channel.send(
+                    f'{server.name.replace("server_", "Server ")} | Jogador: {safe_name} | Discord ID: {member.id} | {outcome}',
+                    allowed_mentions=discord.AllowedMentions.none(),
+                )
+                return
+            except (discord.HTTPException, aiohttp.ClientError, asyncio.TimeoutError, OSError):
+                pass
+        log.warning('%s: não foi possível registrar o resultado da mensagem privada no canal configurado', server.name)
 
     async def whisper(self, server, steam, player_name):
         # Aspas e barras podem alterar a interpretação do comando RCON.
@@ -312,27 +327,6 @@ class Monitor(discord.Client):
                 log.info('%s: comando whisper enviado; entrega no jogo não confirmada', server.name)
             except Exception:
                 log.warning('%s: falha ao enviar whisper para o jogador', server.name)
-
-    async def enforce(self, server, state, steam, entry):
-        generation = self.generation
-        online = parse_players(await rcon(server, 'players', self.cfg.timeout))
-        registry = await self.registry(server)
-        guild = self.guild_ready()
-        in_call, member = self.voice(guild, entry.discord_id)
-        if generation != self.generation or state.entries.get(steam) is not entry or steam not in online or registry.get(steam) != {entry.discord_id} or in_call:
-            return
-        # Um aviso por período fora da call.
-        entry.handled = True
-        channel = self.get_channel(self.cfg.notice)
-        if channel and channel.guild.id == self.cfg.guild:
-            try:
-                await channel.send(f'👋 Olá, {member.mention}! Vimos que você está jogando no {server.name.replace("server_", "Server ")} e ainda não está em uma call. Conforme as regras do servidor, pedimos que entre e permaneça em uma call enquanto joga. Assim, ajudamos a manter nosso Discord mais vivo e movimentado. Contamos com você! 💙', allowed_mentions=discord.AllowedMentions(users=[member], roles=False, everyone=False))
-                log.info('%s: aviso de jogador fora da call enviado ao canal configurado', server.name)
-                return
-            except discord.HTTPException:
-                pass
-        log.error('%s: aviso de jogador fora da call não enviado', server.name)
-
 
 def main():
     load_dotenv()
