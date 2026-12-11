@@ -310,7 +310,12 @@ class Monitor(discord.Client):
             outcome = ('✅ Mensagem enviada', 'A mensagem foi aceita pelo Discord. A leitura não é confirmada.', discord.Color.green())
             log.info('%s: mensagem privada aceita pelo Discord para o jogador %s', server.name, member.id)
         except discord.Forbidden as exc:
-            outcome = ('🚫 Mensagem recusada', f'O Discord recusou o envio.\n**HTTP:** {exc.status} · **Código:** {exc.code}', discord.Color.red())
+            explanations = {
+                50007: 'O usuário pode ter bloqueado o bot ou restringido mensagens privadas.',
+                50278: 'As mensagens privadas do servidor podem estar desativadas, ou o usuário e o bot podem não compartilhar um servidor.',
+            }
+            explanation = explanations.get(exc.code, 'O Discord recusou o envio da mensagem privada.')
+            outcome = ('🚫 Mensagem recusada', f'{explanation}\n\n**HTTP:** {exc.status} · **Código:** {exc.code}', discord.Color.red())
             log.warning('%s: Discord recusou mensagem privada para o jogador %s (HTTP %s, código %s); confira bloqueio e privacidade', server.name, member.id, exc.status, exc.code)
         except discord.HTTPException as exc:
             outcome = ('⚠️ Falha no envio', f'O Discord retornou um erro.\n**HTTP:** {exc.status} · **Código:** {exc.code}', discord.Color.orange())

@@ -98,6 +98,16 @@ class NoticeTest(unittest.IsolatedAsyncioTestCase):
         member.send.assert_awaited_once()
         self.assertIn('recusada', self.channel.send.await_args.kwargs['embed'].title)
         self.assertIn('50278', self.channel.send.await_args.kwargs['embed'].description)
+        self.assertIn('podem estar desativadas', self.channel.send.await_args.kwargs['embed'].description)
+
+    async def test_blocked_message_is_described_as_possible(self):
+        import discord
+        response = SimpleNamespace(status=403, reason='Forbidden')
+        member = SimpleNamespace(id=5, send=AsyncMock(side_effect=discord.Forbidden(response, {'code': 50007, 'message': 'Forbidden'})))
+        await Monitor.send_private_notice(self.bot, member, 'Nome no Jogo', self.server)
+        description = self.channel.send.await_args.kwargs['embed'].description
+        self.assertIn('pode ter bloqueado', description)
+        self.assertIn('50007', description)
 
     async def test_private_notice_network_failure_is_unknown(self):
         member = SimpleNamespace(id=5, send=AsyncMock(side_effect=TimeoutError()))
