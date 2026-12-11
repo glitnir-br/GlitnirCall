@@ -301,7 +301,7 @@ class Monitor(discord.Client):
             ),
             color=discord.Color.blurple(),
         )
-        message.set_footer(text='Comunidade Glitnir')
+        message.set_footer(text='Mensagem automática · Este bot não responde mensagens.')
         try:
             await member.send(
                 embed=message,

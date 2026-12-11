@@ -87,6 +87,7 @@ class NoticeTest(unittest.IsolatedAsyncioTestCase):
         member = SimpleNamespace(id=5, send=AsyncMock())
         await Monitor.send_private_notice(self.bot, member, 'Nome no Jogo', self.server)
         self.assertIn('**Nome no Jogo**', member.send.await_args.kwargs['embed'].description)
+        self.assertIn('Este bot não responde mensagens', member.send.await_args.kwargs['embed'].footer.text)
         self.assertIn('Mensagem enviada', self.channel.send.await_args.kwargs['embed'].title)
         self.assertFalse(self.channel.send.await_args.kwargs['allowed_mentions'].users)
 
